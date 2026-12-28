@@ -1,0 +1,54 @@
+--- a/gamedata/shaders/r3/combine_1.ps
++++ b/gamedata/shaders/r3/combine_1.ps
+@@ -404,6 +404,43 @@
+     bool   c       = L.a < 1e-5f && P.z > SKY_EPS && P.z < 20.0f
+                   && abs(P.w - MAT_FLORA_SENTINEL) > MAT_FLORA_SENTINEL_E && (SSFX_IS_TERRAIN(P.w) || !atmos_is_hud_mtl(P.w))
+                   && dot(Rd, LUM) >= 1e-3f && dot(irr, LUM) < E_cap;
++#ifndef USE_MSAA
++    // D3DMetal: read the three true neighbours, without a derivative of a derivative.
++    if (!c) return irr;
++    int2 p = int2(pos2d);
++    float2 jitter = ssfx_jitter.xy * (float2(screen_res.x, -screen_res.y) * 0.5f);
++    bool back_sun = dot(Nn, Ls) <= 0.02f;
++    float tolp = max(0.05f, 0.015f * P.z);
++    float tolz = 0.20f * P.z;
++    float3 sum = irr;
++    float n = 1.0f;
++    [loop]
++    for (int q = 1; q <= 3; ++q)
++    {
++        int2 px = p ^ int2(q & 1, q >> 1);
++        if (any(px >= int2(screen_res.xy))) continue;
++        float4 Pn = skin_ld_pos(px);
++        if (Pn.z <= SKY_EPS || Pn.z >= 20.0f || abs(Pn.z - P.z) > tolz) continue;
++        float3 Np = normalize(gbuf_unpack_normal(Pn.xy));
++        if (dot(Np, Nn) < 0.78f || (back_sun && dot(Np, Ls) > 0.05f)) continue;
++        float2 tc = float2(px) + 0.5f - jitter;
++        float3 pos = float3(Pn.z * (tc * pos_decompression_params.zw - pos_decompression_params.xy), Pn.z);
++        if (abs(dot(pos - P.xyz, Nn)) > tolp) continue;
++        float mn = gbuf_unpack_mtl(Pn.w);
++        if (abs(mn - MAT_FLORA_SENTINEL) <= MAT_FLORA_SENTINEL_E ||
++            (!SSFX_IS_TERRAIN(mn) && atmos_is_hud_mtl(mn))) continue;
++        float4 Ln = skin_ld_acc(px);
++        if (Ln.a >= 1e-5f) continue;
++        float3 Rdn = atmos_bnc_rd_c1(mn, skin_ld_dif(px));
++        float3 sample_irr = Ln.rgb / max(Rdn, 0.015f);
++        if (dot(Rdn, LUM) >= 1e-3f && dot(sample_irr, LUM) < E_cap)
++        {
++            sum += sample_irr;
++            n += 1.0f;
++        }
++    }
++    return sum / n;
++#else
+     float  cw = c ? 1.0f : 0.0f;
+     float  fx = ((uint(pos2d.x) & 1u) == 0u) ? 1.0f : -1.0f;
+     float  fy = ((uint(pos2d.y) & 1u) == 0u) ? 1.0f : -1.0f;
+@@ -436,6 +473,7 @@
+         n   += ok ? 1.0f : 0.0f;
+     }
+     return (n > 1.5f) ? sum / n : irr;
++#endif
+ }
+ 
+ float3 atmos_bnc_denoise(float4 L0, float2 pos2d, float4 P, float3 Nn0, float4 D, float3 irr_q)
